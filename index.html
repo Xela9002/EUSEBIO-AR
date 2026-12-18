@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Eusebio AR - Prueba de baile</title>
+  <title>Eusebio AR</title>
 
   <style>
     body {
@@ -29,12 +29,34 @@
       border-radius: 10px;
       z-index: 2;
     }
+
+    #botonAR {
+      position: absolute;
+      bottom: 35px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 16px 25px;
+      border: none;
+      border-radius: 14px;
+      background: #107c10;
+      color: white;
+      font-size: 17px;
+      font-weight: bold;
+      cursor: pointer;
+      z-index: 5;
+    }
+
+    #botonAR:disabled {
+      background: #555;
+      cursor: not-allowed;
+    }
   </style>
 </head>
 
 <body>
   <div id="estado">Cargando a Eusebio...</div>
   <div id="escena"></div>
+  <button id="botonAR" disabled>COMPROBANDO AR...</button>
 
   <script type="importmap">
   {
@@ -51,9 +73,11 @@
 
     const contenedor = document.getElementById("escena");
     const estado = document.getElementById("estado");
+    const botonAR = document.getElementById("botonAR");
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x171717);
+    const fondoNormal = new THREE.Color(0x171717);
+    scene.background = fondoNormal;
 
     const camera = new THREE.PerspectiveCamera(
       45,
@@ -66,12 +90,16 @@
     camera.lookAt(0, 1.1, 0);
 
     const renderer = new THREE.WebGLRenderer({
-      antialias: true
+      antialias: true,
+      alpha: true
     });
 
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     renderer.shadowMap.enabled = true;
+
+    renderer.xr.enabled = true;
+    renderer.xr.setReferenceSpaceType("local-floor");
 
     contenedor.appendChild(renderer.domElement);
 
@@ -86,42 +114,46 @@
 
     const reloj = new THREE.Clock();
     let mixer = null;
+    let modelo = null;
+    let modeloCargado = false;
+
+    const posicionOriginal = new THREE.Vector3();
+    const escalaOriginal = new THREE.Vector3();
 
     const loader = new FBXLoader();
 
     loader.load(
       "./assets/Dancing%20Twerk.fbx",
 
-      (modelo) => {
-        // Ajustar el tamaño automáticamente
+      (objeto) => {
+        modelo = objeto;
+
         const caja = new THREE.Box3().setFromObject(modelo);
         const dimensiones = caja.getSize(new THREE.Vector3());
 
-        const escala = 2.2 / dimensiones.y;
+        const escala = 1.7 / dimensiones.y;
         modelo.scale.setScalar(escala);
 
-        // Centrar el personaje y colocarlo sobre el suelo
         const centro = caja.getCenter(new THREE.Vector3());
 
         modelo.position.x = -centro.x * escala;
         modelo.position.z = -centro.z * escala;
         modelo.position.y = -caja.min.y * escala;
 
+        posicionOriginal.copy(modelo.position);
+        escalaOriginal.copy(modelo.scale);
+
         scene.add(modelo);
 
-        // Reproducir la animación incluida en el FBX
         if (modelo.animations.length > 0) {
           mixer = new THREE.AnimationMixer(modelo);
-
-          const baile = mixer.clipAction(modelo.animations[0]);
-          baile.play();
-
-          estado.textContent =
-            "¡Eusebio está bailando! 🕺";
-        } else {
-          estado.textContent =
-            "Modelo cargado, pero no se encontró animación.";
+          mixer.clipAction(modelo.animations[0]).play();
         }
+
+        modeloCargado = true;
+        estado.textContent = "¡Eusebio está listo! 🕺";
+        botonAR.disabled = false;
+        botonAR.textContent = "ENTRAR EN AR";
       },
 
       (progreso) => {
@@ -135,14 +167,88 @@
 
       (error) => {
         console.error(error);
-        estado.textContent =
-          "Error al cargar. Comprueba el archivo FBX y las texturas.";
+        estado.textContent = "Error al cargar Eusebio.";
+        botonAR.textContent = "ERROR DE CARGA";
       }
     );
 
-    function animar() {
-      requestAnimationFrame(animar);
+    // Comprobar compatibilidad WebXR
+    async function comprobarAR() {
+      if (!navigator.xr) {
+        botonAR.textContent = "AR NO DISPONIBLE";
+        estado.textContent = "Prueba con Chrome en Android.";
+        return;
+      }
 
+      try {
+        const compatible = await navigator.xr.isSessionSupported(
+          "immersive-ar"
+        );
+
+        if (compatible) {
+          botonAR.textContent = "ENTRAR EN AR";
+          botonAR.disabled = !modeloCargado;
+          estado.textContent = "¡Eusebio está listo!";
+        } else {
+          botonAR.textContent = "AR NO COMPATIBLE";
+          estado.textContent = "Este dispositivo no admite WebXR AR.";
+        }
+      } catch (error) {
+        console.error(error);
+        botonAR.textContent = "AR NO DISPONIBLE";
+      }
+    }
+
+    comprobarAR();
+
+    // Iniciar realidad aumentada
+    botonAR.addEventListener("click", async () => {
+      if (!modeloCargado) return;
+
+      try {
+        estado.textContent = "Iniciando realidad aumentada...";
+
+        const session = await navigator.xr.requestSession(
+          "immersive-ar",
+          {
+            requiredFeatures: ["local-floor"]
+          }
+        );
+
+        await renderer.xr.setSession(session);
+
+        // Fondo transparente: se verá el mundo real
+        scene.background = null;
+        suelo.visible = false;
+
+        // Colocar a Eusebio delante del usuario
+        modelo.position.set(0, 0, -1.5);
+
+        botonAR.style.display = "none";
+        estado.textContent = "¡EUSEBIO ESTÁ EN AR! 🕺";
+
+        session.addEventListener("end", () => {
+          scene.background = fondoNormal;
+          suelo.visible = true;
+
+          modelo.position.copy(posicionOriginal);
+          modelo.scale.copy(escalaOriginal);
+
+          botonAR.style.display = "block";
+          botonAR.textContent = "ENTRAR EN AR";
+          botonAR.disabled = false;
+
+          estado.textContent = "Modo 3D normal";
+        });
+
+      } catch (error) {
+        console.error(error);
+        estado.textContent = "No se pudo iniciar AR: " + error.message;
+      }
+    });
+
+    // Animación
+    renderer.setAnimationLoop(() => {
       const delta = reloj.getDelta();
 
       if (mixer) {
@@ -150,9 +256,7 @@
       }
 
       renderer.render(scene, camera);
-    }
-
-    animar();
+    });
 
     window.addEventListener("resize", () => {
       camera.aspect = window.innerWidth / window.innerHeight;
